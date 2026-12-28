@@ -49,10 +49,12 @@ import town.amrita.timetable.ui.picker.ConfigPickerScreen
 import town.amrita.timetable.ui.picker.LocalPickerScreen
 import town.amrita.timetable.ui.picker.TimetablePickerScreen
 import town.amrita.timetable.ui.picker.TimetableShareScreen
+import town.amrita.timetable.utils.getDisplayName
+import town.amrita.timetable.utils.saveLocalTimetable
 import town.amrita.timetable.utils.updateTimetableFromRegistry
-import town.amrita.timetable.utils.updateTimetableFromUri
 
 sealed class Route {
+  data object HomeRoute : Route()
   data object RegistryRoute : Route()
   data object LocalPickerRoute : Route()
   data class ShareScreenRoute(val uri: Uri?) : Route()
@@ -69,7 +71,7 @@ val LocalGlobalActions = staticCompositionLocalOf<@Composable (RowScope.() -> Un
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun RootScreen(startRoute: Route = Route.RegistryRoute) {
+fun RootScreen(startRoute: Route = Route.HomeRoute) {
   val context = LocalContext.current
 
   TimetableTheme {
@@ -120,6 +122,12 @@ fun RootScreen(startRoute: Route = Route.RegistryRoute) {
           rememberViewModelStoreNavEntryDecorator()
         ),
         entryProvider = entryProvider {
+          entry<Route.HomeRoute> {
+            HomeScreen(
+              goToRegistry = { backStack.add(Route.RegistryRoute) },
+              goToLocalPicker = { backStack.add(Route.LocalPickerRoute) }
+            )
+          }
           entry<Route.RegistryRoute> {
             TimetablePickerScreen(
               goToLocalPicker = { backStack.add(Route.LocalPickerRoute) },
@@ -151,7 +159,11 @@ fun RootScreen(startRoute: Route = Route.RegistryRoute) {
                   if (route.spec != null) {
                     context.updateTimetableFromRegistry(route.spec, config, useCurrentConfig = false)
                   } else if (route.uri != null) {
-                    context.updateTimetableFromUri(route.uri, config)
+                    context.saveLocalTimetable(
+                      context.getDisplayName(route.uri),
+                      route.timetable,
+                      config
+                    )
                   }
                 }
               },

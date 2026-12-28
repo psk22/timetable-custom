@@ -19,10 +19,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import retrofit2.await
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import town.amrita.timetable.registry.TimetableSpec
 import town.amrita.timetable.registry.RegistryService
+import town.amrita.timetable.models.Timetable
 import town.amrita.timetable.models.UPDATE_TIMES
 import town.amrita.timetable.models.updateDay
+import town.amrita.timetable.models.updateTimes
 import town.amrita.timetable.models.widgetConfig
 import town.amrita.timetable.utils.updateTimetableFromRegistry
 import java.time.Instant
@@ -112,12 +117,21 @@ class AlarmRestoreReceiver : BroadcastReceiver() {
   }
 }
 
+@OptIn(ExperimentalSerializationApi::class)
 suspend fun Context.ensureWorkAndAlarms() {
   val alarmManager = this.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
   val now = LocalTime.now()
-  val showNextDayAt = this@ensureWorkAndAlarms.widgetConfig.data.first().showNextDayAt
-  val updateTimes = (UPDATE_TIMES + showNextDayAt).sorted()
+  val widgetConfig = this@ensureWorkAndAlarms.widgetConfig.data.first()
+  val showNextDayAt = widgetConfig.showNextDayAt
+  val timetableUpdateTimes = widgetConfig.file?.let { file ->
+    runCatching {
+      openFileInput("${file.removeSuffix(".json")}.json").use { input ->
+        Json.decodeFromStream<Timetable>(input)
+      }
+    }.getOrNull()
+  }.updateTimes()
+  val updateTimes = (timetableUpdateTimes + showNextDayAt).distinct().sorted()
   val nextAlarmTime = when {
     showNextDayAt <= now -> LocalDate.now().plusDays(1).atTime(updateTimes.first())
     else -> LocalDate.now().atTime(updateTimes.fastFirst { now <= it })

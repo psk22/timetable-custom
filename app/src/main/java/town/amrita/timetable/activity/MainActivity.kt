@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import town.amrita.timetable.models.widgetConfig
 import town.amrita.timetable.ui.RootScreen
+import town.amrita.timetable.ui.Route
 import town.amrita.timetable.ui.TimetableTheme
 
 val LocalWidgetId = staticCompositionLocalOf { AppWidgetManager.INVALID_APPWIDGET_ID }
@@ -28,10 +29,18 @@ class MainActivity : ComponentActivity() {
       AppWidgetManager.INVALID_APPWIDGET_ID
     ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
+    val startRoute = if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID &&
+      runBlocking { widgetConfig.data.first() }.file == null
+    ) {
+      Route.RegistryRoute
+    } else {
+      Route.HomeRoute
+    }
+
     setContent {
       TimetableTheme {
         CompositionLocalProvider(LocalWidgetId provides appWidgetId) {
-          RootScreen()
+          RootScreen(startRoute = startRoute)
         }
       }
     }

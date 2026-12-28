@@ -31,6 +31,7 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,13 +83,30 @@ fun TimetablePreview(
 
   Box(modifier) {
     if (timetable != null) {
-      val initialPage = if (timetable.schedule.keys.contains(day)) DAYS.indexOf(day) else 0
-      val pagerState =
-        rememberPagerState(initialPage = initialPage) { timetable.schedule.keys.size }
+      val scheduledDays = remember(timetable) {
+        DAYS.filter { it in timetable.schedule }
+          .ifEmpty { timetable.schedule.keys.sortedBy { it.value } }
+      }
+      if (scheduledDays.isEmpty()) {
+        Box(Modifier.matchParentSize()) {
+          Text("No scheduled days", Modifier.align(Alignment.Center))
+        }
+        return@Box
+      }
 
-      LaunchedEffect(pagerState) {
+      val initialPage = scheduledDays.indexOf(day).coerceAtLeast(0)
+      val pagerState =
+        rememberPagerState(initialPage = initialPage) { scheduledDays.size }
+
+      LaunchedEffect(scheduledDays) {
+        if (pagerState.currentPage >= scheduledDays.size) {
+          pagerState.scrollToPage(scheduledDays.lastIndex)
+        }
+      }
+
+      LaunchedEffect(pagerState, scheduledDays) {
         snapshotFlow { pagerState.currentPage }.collect { page ->
-          dayChanged(DAYS[page])
+          scheduledDays.getOrNull(page)?.let(dayChanged)
         }
       }
 
@@ -102,12 +120,12 @@ fun TimetablePreview(
           verticalAlignment = Alignment.Top,
           contentPadding = PaddingValues(horizontal = horizontalPadding)
         ) { page ->
-          val day = DAYS[page]
+          val pageDay = scheduledDays[page]
           val timetableDisplay =
-            buildTimetableDisplay(day, timetable, widgetConfig.value.showFreePeriods, config)
+            buildTimetableDisplay(pageDay, timetable, widgetConfig.value.showFreePeriods, config)
           Column {
             Text(
-              day.longName(),
+              pageDay.longName(),
               Modifier.padding(start = 4.dp, bottom = 12.dp),
               fontWeight = FontWeight.Medium
             )
@@ -200,6 +218,17 @@ private fun TimetableItem(item: TimetableDisplayEntry) {
           )
           Text("•")
           Text(slot.toString())
+        }
+        val extraDetails = buildList {
+          if (subject.code.isNotBlank()) add(subject.code)
+          if (subject.faculty.isNotEmpty()) add(subject.faculty.joinToString(", "))
+        }.joinToString(" • ")
+        if (extraDetails.isNotEmpty()) {
+          Text(
+            text = extraDetails,
+            style = MaterialTheme.typography.bodySmall,
+            color = contentColorFor(LocalTimetableColors.current.behindTimetableItem).copy(alpha = 0.78f)
+          )
         }
       }
     }

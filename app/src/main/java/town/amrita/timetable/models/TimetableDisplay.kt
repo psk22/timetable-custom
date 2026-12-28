@@ -1,5 +1,7 @@
 package town.amrita.timetable.models
 
+import kotlinx.serialization.Serializable
+import town.amrita.timetable.utils.LocalTimeSerializer
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -12,7 +14,11 @@ data class TimetableDisplayEntry(
   val lab: Boolean
 )
 
-data class TimetableSlot(val start: LocalTime, val end: LocalTime) {
+@Serializable
+data class TimetableSlot(
+  @Serializable(with = LocalTimeSerializer::class) val start: LocalTime,
+  @Serializable(with = LocalTimeSerializer::class) val end: LocalTime
+) {
   fun containsTime(time: LocalTime): Boolean {
     return time in start..<end
   }
@@ -49,6 +55,11 @@ val UPDATE_TIMES: List<LocalTime>
       LocalTime.of(15, 40)
     )).sorted()
 
+fun Timetable?.updateTimes(): List<LocalTime> {
+  val customSlots = this?.slotTimes?.takeIf { it.isNotEmpty() } ?: return UPDATE_TIMES
+  return (customSlots.flatMap { listOf(it.start, it.end) }).distinct().sorted()
+}
+
 fun buildTimetableDisplay(
   day: DayOfWeek,
   timetable: Timetable,
@@ -56,6 +67,8 @@ fun buildTimetableDisplay(
   config: Map<String, String>?
 ): List<TimetableDisplayEntry> {
   val rawSchedule = timetable.schedule[day] ?: return emptyList()
+  val effectiveSlots = timetable.slotTimes?.takeIf { it.isNotEmpty() } ?: SLOTS
+  val useCustomSlots = !timetable.slotTimes.isNullOrEmpty() || rawSchedule.size != SLOTS.size
 
   val times: MutableList<TimetableDisplayEntry> = mutableListOf()
 
@@ -68,23 +81,63 @@ fun buildTimetableDisplay(
     resolveCache.getOrElse(x) { listOf(x) }
   }
 
+  fun resolveSubject(name: String): Subject {
+    return when (val trimmed = name.removeSuffix("_LAB")) {
+      "FREE" -> Subject.FREE
+      in timetable.subjects -> timetable.subjects[trimmed] ?: Subject.UNKNOWN
+      else -> Subject.UNKNOWN
+    }
+  }
+
   var i = 0
-  while (i < 7) {
+  while (i < daySchedule.size && i < effectiveSlots.size) {
     val resolved = daySchedule[i]
-    val isLab =
-      resolved.any { it != "FREE" }
-      && resolved.all { it.endsWith("_LAB") || it == "FREE" }
-      && when (i) {
-        0 -> resolved == daySchedule[1] && daySchedule[1] == daySchedule[2]
-        3, 5 -> resolved == daySchedule[i + 1]
+    val hasLabTag =
+      resolved.any { it != "FREE" } &&
+        resolved.all { it.endsWith("_LAB") || it == "FREE" }
+
+    val isLab: Boolean
+    val offset: Int
+    val slot: TimetableSlot
+
+    if (!useCustomSlots && daySchedule.size == 7) {
+      isLab = hasLabTag && when (i) {
+        0 -> i + 2 < daySchedule.size && resolved == daySchedule[1] && daySchedule[1] == daySchedule[2]
+        3, 5 -> i + 1 < daySchedule.size && resolved == daySchedule[i + 1]
         else -> false
       }
-
-    fun resolveSubject(name: String): Subject {
-      return when (val trimmed = name.removeSuffix("_LAB")) {
-        "FREE" -> Subject.FREE
-        in timetable.subjects -> timetable.subjects[trimmed] ?: Subject.UNKNOWN
-        else -> Subject.UNKNOWN
+      offset = if (isLab) {
+        if (i == 0) 3 else 2
+      } else {
+        1
+      }
+      slot = if (isLab) {
+        when (i) {
+          0 -> LAB_SLOTS[0]
+          3 -> LAB_SLOTS[1]
+          5 -> LAB_SLOTS[2]
+          else -> effectiveSlots[i]
+        }
+      } else {
+        effectiveSlots[i]
+      }
+    } else {
+      isLab = hasLabTag
+      var runLength = 1
+      if (isLab) {
+        while (
+          i + runLength < daySchedule.size &&
+          i + runLength < effectiveSlots.size &&
+          daySchedule[i + runLength] == resolved
+        ) {
+          runLength++
+        }
+      }
+      offset = runLength
+      slot = if (offset > 1) {
+        TimetableSlot(effectiveSlots[i].start, effectiveSlots[i + offset - 1].end)
+      } else {
+        effectiveSlots[i]
       }
     }
 
@@ -97,23 +150,7 @@ fun buildTimetableDisplay(
       else -> resolveSubject(resolved[0])
     }
 
-    val offset = if (isLab)
-      when (i) {
-        0 -> 3
-        else -> 2
-      }
-    else 1
-
-    val slot = if (isLab)
-      when (i) {
-        0 -> LAB_SLOTS[0]
-        3 -> LAB_SLOTS[1]
-        5 -> LAB_SLOTS[2]
-        else -> throw IllegalStateException()
-      }
-    else SLOTS[i]
-
-    if (showFreePeriods || subject != Subject.FREE)
+    if (showFreePeriods || subject != Subject.FREE) {
       times.add(
         TimetableDisplayEntry(
           subject,
@@ -123,6 +160,7 @@ fun buildTimetableDisplay(
           isLab
         )
       )
+    }
 
     i += offset
   }

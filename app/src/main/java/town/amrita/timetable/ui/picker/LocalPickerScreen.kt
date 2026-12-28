@@ -13,8 +13,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,13 +45,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import town.amrita.timetable.models.Timetable
 import town.amrita.timetable.models.validate
-import town.amrita.timetable.ui.components.TimetablePreview
+import town.amrita.timetable.ui.components.TimetableInspector
 import town.amrita.timetable.ui.components.TimetableScaffold
+import town.amrita.timetable.utils.LoadedTimetable
 import town.amrita.timetable.utils.TODAY
 import town.amrita.timetable.utils.getDisplayName
-import town.amrita.timetable.utils.getFileContent
-import town.amrita.timetable.utils.updateTimetableFromUri
+import town.amrita.timetable.utils.loadTimetableFromUri
+import town.amrita.timetable.utils.saveLocalTimetable
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LocalPickerScreen(
   viewModel: LocalPickerScreenViewModel = viewModel(),
@@ -56,11 +66,13 @@ fun LocalPickerScreen(
   val readFromUri = { uri: Uri ->
     scope.launch {
       val filename = context.getDisplayName(uri)
+      viewModel.fileLoading(uri, filename)
       try {
-        val tt = withContext(Dispatchers.IO) { context.getFileContent(uri) }
-        viewModel.fileSelected(uri, filename, tt)
+        val loaded = withContext(Dispatchers.IO) { context.loadTimetableFromUri(uri) }
+        viewModel.fileSelected(uri, filename, loaded)
       } catch (e: Exception) {
-        viewModel.fileReadError(uri, filename, e.message.toString())
+        Log.e("Timetable", "Failed to read local file: $filename", e)
+        viewModel.fileReadError(uri, filename, e.message ?: e::class.java.simpleName)
       }
     }
   }
@@ -80,26 +92,48 @@ fun LocalPickerScreen(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         FilledTonalButton(onClick = {
-          launcher.launch(arrayOf("application/json"))
+          launcher.launch(arrayOf("application/json", "application/pdf"))
         }) {
-          Text("Pick File")
+          Text("Pick PDF / JSON")
         }
 
         (state as? LocalPickerScreenState.Selected)?.filename?.let {
-          Text(it)
+          Text(it, style = MaterialTheme.typography.bodyMedium)
         }
       }
 
       when (state) {
-        LocalPickerScreenState.NotSelected -> Spacer(Modifier
-          .weight(1f)
-          .fillMaxSize())
+        LocalPickerScreenState.NotSelected ->
+          Spacer(
+            Modifier
+              .weight(1f)
+              .fillMaxSize()
+          )
 
         is LocalPickerScreenState.Selected ->
           with(state.timetable) {
-            var selectedDay by remember { mutableStateOf(TODAY) }
+            var selectedDay by remember(state.uri) { mutableStateOf(TODAY) }
 
             when (this) {
+              LocalTimetableState.Loading ->
+                Box(
+                  Modifier
+                    .weight(1f)
+                    .fillMaxSize(),
+                  contentAlignment = Alignment.Center
+                ) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                  ) {
+                    CircularWavyProgressIndicator()
+                    Text(
+                      "Converting & inspecting timetable...",
+                      style = MaterialTheme.typography.bodyMedium
+                    )
+                  }
+                }
+
               is LocalTimetableState.ReadError ->
                 Column(
                   Modifier
@@ -122,45 +156,74 @@ fun LocalPickerScreen(
                     .padding(horizontal = horizontalPadding)
                     .weight(1f)
                     .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                   Text(text = "⚠️ Errors found", fontWeight = FontWeight.Medium)
-                  errors.map {
+                  errors.forEach {
                     Text(it)
                   }
                 }
 
-              is LocalTimetableState.Selected ->
-                TimetablePreview(
-                  Modifier
+              is LocalTimetableState.Selected -> {
+                val activeLoaded = remember(loaded, state.selectedSectionIndex) {
+                  loaded.selectSection(state.selectedSectionIndex)
+                }
+                Column(
+                  modifier = Modifier
                     .weight(1f)
-                    .fillMaxSize(), 
-                  timetable = timetable,
-                  day = selectedDay,
-                  dayChanged = { newDay -> selectedDay = newDay },
-                  horizontalPadding = horizontalPadding
-                )
+                    .fillMaxSize(),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                  if (loaded.sections.size > 1) {
+                    LazyRow(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
+                      contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = horizontalPadding
+                      )
+                    ) {
+                      itemsIndexed(loaded.sections) { idx, section ->
+                        FilterChip(
+                          selected = idx == state.selectedSectionIndex,
+                          onClick = { viewModel.selectSection(idx) },
+                          label = { Text(section.label) }
+                        )
+                      }
+                    }
+                  }
+                  TimetableInspector(
+                    Modifier
+                      .weight(1f)
+                      .fillMaxSize(),
+                    loaded = activeLoaded,
+                    filename = state.filename,
+                    day = selectedDay,
+                    dayChanged = { newDay -> selectedDay = newDay },
+                    horizontalPadding = horizontalPadding
+                  )
+                }
+              }
             }
           }
       }
 
-      val needsConfig = (state as? LocalPickerScreenState.Selected)
-        ?.timetable
-        ?.let { it as? LocalTimetableState.Selected }
-        ?.timetable
-        ?.config
-        ?.isNotEmpty() == true
+      val selectedState = state as? LocalPickerScreenState.Selected
+      val selectedTimetableState = selectedState?.timetable as? LocalTimetableState.Selected
+      val selectedLoaded = selectedTimetableState?.let {
+        it.loaded.selectSection(selectedState.selectedSectionIndex)
+      }
+      val selectedTimetable = selectedLoaded?.timetable
+      val needsConfig = selectedTimetable?.config?.isNotEmpty() == true
 
       Box(Modifier.padding(horizontal = horizontalPadding)) {
         if (needsConfig) {
           Button(
             modifier = Modifier.fillMaxWidth(),
-            enabled = state.timetable is LocalTimetableState.Selected,
+            enabled = true,
             onClick = {
-              val timetableState = state.timetable as? LocalTimetableState.Selected
-
-              if (timetableState != null) {
-                goToConfig(timetableState.timetable, state.uri)
-              }
+              val uri = selectedState.uri
+              goToConfig(selectedTimetable, uri)
             }
           ) {
             Text("Continue")
@@ -168,12 +231,14 @@ fun LocalPickerScreen(
         } else {
           UseTimetableButton(
             modifier = Modifier.fillMaxWidth(),
-            enabled = (state as? LocalPickerScreenState.Selected)?.timetable is LocalTimetableState.Selected,
+            enabled = selectedTimetable != null,
             onApplyTimetable = {
-              val selectedState = state as? LocalPickerScreenState.Selected
-
-              if (selectedState != null) {
-                context.updateTimetableFromUri(selectedState.uri, emptyMap())
+              if (selectedState != null && selectedTimetable != null) {
+                context.saveLocalTimetable(
+                  selectedState.filename,
+                  selectedTimetable,
+                  emptyMap()
+                )
               }
             }
           )
@@ -185,14 +250,19 @@ fun LocalPickerScreen(
 
 sealed class LocalPickerScreenState {
   object NotSelected : LocalPickerScreenState()
-  data class Selected(val uri: Uri, val filename: String, val timetable: LocalTimetableState) :
-    LocalPickerScreenState()
+  data class Selected(
+    val uri: Uri,
+    val filename: String,
+    val timetable: LocalTimetableState,
+    val selectedSectionIndex: Int = 0
+  ) : LocalPickerScreenState()
 }
 
 sealed class LocalTimetableState {
+  object Loading : LocalTimetableState()
   data class ReadError(val message: String) : LocalTimetableState()
   data class ValidationError(val errors: List<String>) : LocalTimetableState()
-  data class Selected(val timetable: Timetable) : LocalTimetableState()
+  data class Selected(val loaded: LoadedTimetable) : LocalTimetableState()
 }
 
 class LocalPickerScreenViewModel : ViewModel() {
@@ -200,16 +270,27 @@ class LocalPickerScreenViewModel : ViewModel() {
     MutableStateFlow<LocalPickerScreenState>(LocalPickerScreenState.NotSelected)
   val state = _state.asStateFlow()
 
-  fun fileSelected(uri: Uri, filename: String, timetable: Timetable) {
-    val errors = timetable.validate()
+  fun fileLoading(uri: Uri, filename: String) {
+    _state.value =
+      LocalPickerScreenState.Selected(uri, filename, LocalTimetableState.Loading)
+  }
+
+  fun fileSelected(uri: Uri, filename: String, loaded: LoadedTimetable) {
+    val errors = loaded.timetable.validate()
     _state.value =
       LocalPickerScreenState.Selected(
         uri, filename,
         if (errors.isEmpty())
-          LocalTimetableState.Selected(timetable)
+          LocalTimetableState.Selected(loaded)
         else
-          LocalTimetableState.ValidationError(errors)
+          LocalTimetableState.ValidationError(errors),
+        selectedSectionIndex = 0
       )
+  }
+
+  fun selectSection(index: Int) {
+    val current = _state.value as? LocalPickerScreenState.Selected ?: return
+    _state.value = current.copy(selectedSectionIndex = index)
   }
 
   fun fileReadError(uri: Uri, filename: String, message: String) {

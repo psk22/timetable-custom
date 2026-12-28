@@ -28,7 +28,8 @@ data class Timetable(
   val subjects: Map<String, Subject>,
   val config: Map<String, ConfigOption> = emptyMap(),
   val slots: Map<String, Slot> = emptyMap(),
-  val schedule: Map<@Serializable(with = DayOfWeekSerializer::class) DayOfWeek, List<String>>
+  val schedule: Map<@Serializable(with = DayOfWeekSerializer::class) DayOfWeek, List<String>>,
+  val slotTimes: List<TimetableSlot>? = null
 ) {
   val allPossibleValues: Map<String, List<String>> by lazy {
     slots.mapValues { (name, slot) ->
@@ -66,9 +67,10 @@ data class Subject(
   val name: String,
   val code: String,
   val faculty: List<String>,
-  val shortName: String = name.split(" ").map{ e -> e[0] }.filter { e -> e.isUpperCase() }
+  val shortName: String = name.split(" ").filter { it.isNotEmpty() }.map { e -> e[0] }
+    .filter { e -> e.isUpperCase() }
     .joinToString(separator = "")
-)  {
+) {
   companion object {
     val FREE = Subject("Free", "", emptyList(), "FREE")
     val UNKNOWN = Subject("⚠️ Unknown", "", emptyList(), "⚠️ UNK")
@@ -228,8 +230,24 @@ fun Timetable.validate(): List<String> {
     }
   }
 
-  // 4. Validate schedule references
+  // 4. Validate slotTimes if provided
+  if (timetable.slotTimes != null) {
+    if (timetable.slotTimes.isEmpty()) {
+      errors.add("slotTimes must not be empty when provided")
+    } else {
+      for ((index, slotTime) in timetable.slotTimes.withIndex()) {
+        if (!slotTime.start.isBefore(slotTime.end)) {
+          errors.add("Slot ${index + 1} has invalid time range ($slotTime)")
+        }
+      }
+    }
+  }
+
+  // 5. Validate schedule references
   for ((day, periods) in timetable.schedule) {
+    if (timetable.slotTimes != null && periods.size != timetable.slotTimes.size) {
+      errors.add("${day.longName()}: Expected ${timetable.slotTimes.size} periods, found ${periods.size}")
+    }
     for (entry in periods) {
       if (entry == "FREE") continue
       if (entry in timetable.slots) continue

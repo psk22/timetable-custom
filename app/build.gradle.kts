@@ -54,6 +54,9 @@ android {
     viewBinding = true
     buildConfig = true
   }
+  testOptions {
+    unitTests.isIncludeAndroidResources = true
+  }
 }
 
 kotlin {
@@ -75,6 +78,7 @@ dependencies {
   implementation(libs.androidx.viewmodel)
   implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.junit)
+  testImplementation(libs.robolectric)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -93,4 +97,6 @@ dependencies {
   implementation(libs.retrofit)
   implementation(libs.retrofit.kotlinx.serialization)
   implementation(libs.okhttp.logging)
+  implementation(libs.pdfbox.android)
+  implementation(libs.mlkit.text.recognition)
 }

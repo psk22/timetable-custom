@@ -32,7 +32,7 @@ import androidx.glance.appwidget.action.actionSendBroadcast
 import androidx.glance.appwidget.components.Scaffold
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
-import androidx.glance.appwidget.lazy.items
+import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
@@ -197,11 +197,8 @@ fun TimetableWidget(
           }
         } else {
           LazyColumn {
-            items(entries) { time ->
-              val padding = when (time.end) {
-                6 -> 0.dp
-                else -> 4.dp
-              }
+            itemsIndexed(entries) { index, time ->
+              val padding = if (index == entries.lastIndex) 0.dp else 4.dp
 
               Box(GlanceModifier.padding(bottom = padding)) {
                 TimetableItem(time, isToday)

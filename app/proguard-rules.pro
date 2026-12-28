@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Optional JPEG2000 decoder referenced by pdfbox-android JPXFilter (not used for text/vector extraction)
+-dontwarn com.gemalto.jp2.JP2Decoder

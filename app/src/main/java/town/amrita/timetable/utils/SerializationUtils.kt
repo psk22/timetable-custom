@@ -9,6 +9,8 @@ import kotlinx.serialization.encoding.Encoder
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 
 object LocalTimeSerializer : KSerializer<LocalTime> {
   override val descriptor: SerialDescriptor
@@ -34,7 +36,7 @@ object DayOfWeekSerializer : KSerializer<DayOfWeek> {
     encoder: Encoder,
     value: DayOfWeek
   ) {
-    encoder.encodeString(value.longName())
+    encoder.encodeString(value.getDisplayName(TextStyle.FULL, Locale.ENGLISH))
   }
 
   override fun deserialize(decoder: Decoder): DayOfWeek {
